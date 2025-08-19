@@ -1,0 +1,7 @@
+__pycache__/
+venv/
+logs/
+oldone/
+.env
+crewai-env/
+data/cves/
