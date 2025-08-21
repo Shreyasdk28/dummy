@@ -1,60 +1,66 @@
+# agents/remediation_agent.py
 from langchain.agents import tool
 from langchain.chains import LLMChain
 from langchain.prompts import PromptTemplate
-from langchain_openai import OpenAI
-import os
+from langchain_ollama.llms import OllamaLLM
+import os, traceback
 
 class RemediationTools:
-    def __init__(self):
-        # Initialize with default OpenAI model
-        self.llm = OpenAI(
+    def __init__(self, model_name=None):
+        # Use env var or fallback
+        self.model_name = model_name or os.getenv("OLLAMA_MODEL", "llama3")
+        self.llm = OllamaLLM(
+            model=self.model_name,
             temperature=0,
-            model_name="gpt-3.5-turbo-instruct"  # or another appropriate model
+            base_url=os.getenv("OLLAMA_API_URL", "http://localhost:11434")
         )
-    
-    @tool
+
+    @tool("suggest_fix")
     def suggest_fix(self, cve: dict):
         """
         Generate remediation advice for a CVE.
-        
         Args:
-            cve: Dictionary containing CVE details with keys:
-                 - cve_id: The CVE identifier
-                 - description: Description of the vulnerability
-                 - cvss_score: CVSS score (if available)
-                 - affected_products: List of affected products/versions
+            cve: Dictionary with keys:
+                - cve_id
+                - description
+                - cvss_score
+                - affected_products (list)
         """
         prompt = PromptTemplate.from_template("""
         Given the following CVE details:
-        
+
         CVE ID: {cve_id}
         CVSS Score: {cvss_score}
         Description: {description}
         Affected Products: {affected_products}
-        
+
         Please provide:
         1. A brief summary of the vulnerability
         2. Three prioritized remediation steps in order of effectiveness
         3. Any workarounds if available
         4. Links to patches or updates if available
-        
-        Format the response in clear, actionable steps.
+
+        Respond in clear, actionable steps.
         """)
-        
-        # Extract CVE details with defaults for missing fields
-        cve_id = cve.get('cve_id', 'Unknown CVE')
-        description = cve.get('description', 'No description available')
-        cvss_score = cve.get('cvss_score', 'Not specified')
-        affected_products = cve.get('affected_products', ['Not specified'])
-        
-        # Format affected products for display
-        affected_str = "\n  - " + "\n  - ".join(affected_products) if isinstance(affected_products, list) else affected_products
-        
-        # Create and run the chain
+
+        # Extract CVE details
+        cve_id = cve.get("cve_id", "Unknown CVE").strip()
+        description = cve.get("description", "No description available").strip()
+        cvss_score = cve.get("cvss_score", "Not specified")
+        affected_products = cve.get("affected_products", ["Not specified"])
+
+        # Format products
+        affected_str = "\n  - " + "\n  - ".join(affected_products) if isinstance(affected_products, list) else str(affected_products)
+
+        # Create chain
         chain = LLMChain(llm=self.llm, prompt=prompt)
-        return chain.run({
-            'cve_id': cve_id,
-            'description': description,
-            'cvss_score': cvss_score,
-            'affected_products': affected_str
-        })
+        try:
+            response = chain.run({
+                "cve_id": cve_id,
+                "description": description[:1500],  # trim long desc
+                "cvss_score": cvss_score,
+                "affected_products": affected_str
+            })
+            return response
+        except Exception as e:
+            return f"Error generating remediation advice: {e}\n{traceback.format_exc()}"

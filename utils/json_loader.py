@@ -19,19 +19,33 @@ class CVEJsonLoader:
                     continue
 
     def _parse_cve(self, data: dict) -> CVE:
-        """Parse your specific JSON format"""
-        adp = data["containers"]["adp"][0]  # ADP container has enriched data
+        """Parse CVE JSON safely with fallbacks."""
+        cve_id = data.get("cveMetadata", {}).get("cveId", "UNKNOWN")
+        descriptions = data.get("containers", {}).get("cna", {}).get("descriptions", [])
+        description = descriptions[0].get("value", "No description available") if descriptions else "No description available"
+
+        adp_list = data.get("containers", {}).get("adp", [])
+        adp = adp_list[0] if adp_list else {}
+
+        metrics = adp.get("metrics", [])
+        cvss_v3 = metrics[0].get("cvssV3_1", {}) if metrics else {}
+        cvss_score = cvss_v3.get("baseScore")
+        vector_string = cvss_v3.get("vectorString", "N/A")
+
+        affected = adp.get("affected", [])
+        affected_products = [
+            f"{item.get('vendor','unknown')}:{item.get('product','unknown')}"
+            for item in affected
+        ]
+        cpe_matches = [
+            cpe for item in affected for cpe in item.get("cpes", [])
+        ]
+
         return CVE(
-            cve_id=data["cveMetadata"]["cveId"],
-            description=data["containers"]["cna"]["descriptions"][0]["value"],
-            cvss_score=adp["metrics"][0]["cvssV3_1"]["baseScore"],
-            affected_products=[
-                f"{item['vendor']}:{item['product']}" 
-                for item in adp.get("affected", [])
-            ],
-            cpe_matches=[
-                cpe for item in adp.get("affected", [])
-                for cpe in item.get("cpes", [])
-            ],
-            vector_string=adp["metrics"][0]["cvssV3_1"]["vectorString"]
+            cve_id=cve_id,
+            description=description,
+            cvss_score=cvss_score,
+            affected_products=affected_products,
+            cpe_matches=cpe_matches,
+            vector_string=vector_string
         )
